@@ -19,7 +19,7 @@ import FRD from '../geo/fr_det.topo.json';
 import DET from '../geo/de.topo.json';
 import { LEAGUES, COUNTRIES, GB_CITIES, GB_REGION_NAMES, PLACE_LABELS, SEA_LABELS } from './data.js';
 import { TEAMS, STADIUMS, MATCHES, LEAGUE_TEAMS, CL_TEAMS, ROUNDS, ROUND_LABELS, TABLES, SCORERS, META, SEASON } from './store.js';
-import { THEMES, emblem, backdrop } from './theme.js';
+import { THEMES, motif } from './theme.js';
 import { createViewer } from './stadium3d.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -158,7 +158,7 @@ function standings(lg) {
   const rows = (TABLES[lg] || []).filter((r) => TEAMS[r.t]).map((r) => ({ ...r, form: (form[r.t] || []).slice(-5) }));
   TBL_CACHE.set(lg, rows); return rows;
 }
-function scorers(lg) { return (SCORERS[lg] || []).filter((p) => TEAMS[p.team]); }
+function scorers(lg) { return (SCORERS[lg] || []).filter((p) => p.team == null || TEAMS[p.team]); }
 function leagueOf(t) { for (const [lg, ts] of Object.entries(LEAGUE_TEAMS)) if (ts.includes(t)) return lg; return CL_TEAMS.includes(t) ? 'CL' : null; }
 function posOf(t, lg = leagueOf(t)) { return lg ? standings(lg).find((r) => r.t === t) : null; }
 function currentRound(lg, date = S.date) {
@@ -189,14 +189,17 @@ const teamMatches = () => {
 };
 // ---------- harita DOM
 const svg = select('#map');
+const gratG = svg.append('g').attr('class', 'grats');
 const zg = svg.append('g').attr('class', 'zg');
 const L = {};
-for (const n of ['world', 'gb', 'tr', 'es', 'fr', 'de', 'it', 'grp', 'detail', 'rivers', 'lakes', 'route']) L[n] = zg.append('g').attr('class', 'l-' + n);
+for (const n of ['coast', 'world', 'gb', 'tr', 'es', 'fr', 'de', 'it', 'grp', 'detail', 'rivers', 'lakes', 'route']) L[n] = zg.append('g').attr('class', 'l-' + n);
 const ovl = svg.append('g').attr('class', 'ovl');
 const lblG = ovl.append('g').attr('class', 'lbl');
 const routeG = ovl.append('g').attr('class', 'rpins');
 const pinG = ovl.append('g').attr('class', 'pins');
+const frameG = svg.append('g').attr('class', 'frame');
 
+L.coast.selectAll('path').data([...F.world, ...F.il, ...F.reg, ...Object.values(EXTRA).flatMap((c) => c.grp)]).join('path').attr('class', 'coast').attr('d', path);
 L.world.selectAll('path').data(F.world).join('path').attr('class', 'cty').attr('d', path);
 L.gb.selectAll('path').data(F.reg).join('path').attr('class', 'land').attr('d', path)
   .attr('data-area', (f) => 'GB:r:' + f.properties.reg);
@@ -274,19 +277,19 @@ const pinsData = () => {
   const vis = visible(), k = KN(), groups = new Map();
   const level = k < 1.55 ? 'country' : k < 9 ? 'area' : 'stadium';
   for (const m of vis) {
-    const key = level === 'country' ? ckey(m.st.country) : level === 'area' ? m.st.areaId : m.st.id;
+    const key = level === 'country' && COUNTRIES[m.st.country] ? m.st.country : level === 'country' ? m.st.areaId : level === 'area' ? m.st.areaId : m.st.id;
     if (!groups.has(key)) groups.set(key, { key, level, ms: [] });
     groups.get(key).ms.push(m);
   }
   for (const g of groups.values()) {
     const xs = [...new Set(g.ms.map((m) => m.st))].map((s) => s.xy);
     g.xy = [xs.reduce((a, p) => a + p[0], 0) / xs.length, xs.reduce((a, p) => a + p[1], 0) / xs.length];
-    g.name = level === 'country' ? (g.key === 'EU' ? 'Avrupa' : COUNTRIES[g.key].name) : level === 'area' ? [...new Set(g.ms.map((m) => m.st.city))].join(', ') : g.ms[0].st.name;
+    g.name = level === 'country' && COUNTRIES[g.key] ? COUNTRIES[g.key].name : level !== 'stadium' ? [...new Set(g.ms.map((m) => m.st.city.split(',')[0]))].join(', ') : g.ms[0].st.name;
   }
   return [...groups.values()];
 };
 const _mc = document.createElement('canvas').getContext('2d');
-function textW(t, fs, font) { _mc.font = font || `500 ${fs}px Archivo, system-ui, sans-serif`; return _mc.measureText(t).width + 4; }
+function textW(t, fs, font) { _mc.font = font || `500 ${fs}px "Sofia Sans", system-ui, sans-serif`; return _mc.measureText(t).width + 4; }
 function drawOverlay() {
   const k = T.k, kn = KN(), boxes = [], hit = (b) => boxes.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
   const scr = (xy) => [xy[0] * k + T.x, xy[1] * k + T.y];
@@ -302,15 +305,24 @@ function drawOverlay() {
     if (p.level === 'stadium') {
       const m = p.ms[0], sc = score(m), stt = status(m);
       const lab = p.ms.length > 1 ? `${p.ms.length} maç` : sc ? `${TEAMS[m.home].short} ${sc[0]}–${sc[1]} ${TEAMS[m.away].short}` : `${TEAMS[m.home].short} – ${TEAMS[m.away].short}`;
-      p.lab = lab; p.sub = p.ms.length > 1 ? (p.members.length > 1 ? `${p.members.length} stadyum` : p.name) : (S.mode === 'week' ? fmt(m.date, { weekday: 'short' }) + ' ' : '') + (stt === 'ft' ? 'Maç sonu' : stt === 'live' ? 'Canlı' : m.time);
-      p.w = Math.max(textW(lab, 15, '800 15px "Big Shoulders Display", "Arial Narrow", sans-serif'), textW(p.sub, 11)) + 34;
-      p.box = [p.s[0] - p.w / 2, p.s[1] - 52, p.s[0] + p.w / 2, p.s[1] + 4];
+      p.lab = lab; p.sub = p.ms.length > 1 ? (p.members.length > 1 ? `${p.members.length} stadyum` : p.name) : (S.mode === 'week' ? fmt(m.date, { weekday: 'long' }) + ', ' : '') + (stt === 'ft' ? 'maç sonu' : stt === 'live' ? 'Canlı' : m.time);
+      p.w = Math.max(textW(lab, 15, '800 19px "Sofia Sans XC", "Arial Narrow", sans-serif'), textW(p.sub, 12)) + 24;
+      const R = [p.s[0] - 2, p.s[1] - 62, p.s[0] + p.w + 2, p.s[1] + 5], Lf = [p.s[0] - p.w - 2, p.s[1] - 62, p.s[0] + 2, p.s[1] + 5];
+      p.side = hit(R) && !hit(Lf) ? -1 : 1; p.box = p.side < 0 ? Lf : R;
     } else {
-      p.box = [p.s[0] - 15, p.s[1] - 15, p.s[0] + 15 + textW(p.name, 16, '800 16px "Big Shoulders Display", "Arial Narrow", sans-serif') + 6, p.s[1] + 15];
+      p.fl = p.ms.length > 5 ? 4 : p.ms.length;
+      p.cnt = p.ms.length > 1 ? `${p.ms.length} maç` : '';
+      const tw = textW(p.name + ' ' + p.cnt, 15, '700 15px "Sofia Sans", sans-serif'), x0 = p.s[0] + p.fl * 12 - 5, y0 = p.s[1];
+      boxes.push([p.s[0] - 4, y0 - 42, p.s[0] + p.fl * 12 + 11, y0 - 8]);
+      // ad: sağda, sığmazsa solda, o da olmazsa gizli
+      const R = [x0, y0 - 7, x0 + tw, y0 + 9], Lf = [p.s[0] - 7 - tw, y0 - 7, p.s[0] - 5, y0 + 9];
+      p.side = !hit(R) ? 1 : !hit(Lf) ? -1 : 0;
+      p.box = p.side < 0 ? Lf : p.side ? R : [p.s[0] - 3, y0 - 3, p.s[0] + 3, y0 + 3];
     }
     p.sel = p.ms.some((m) => m.id === S.match) || (S.hl && p.ms.some((m) => m.st.id === S.hl || m.id === S.hl));
     boxes.push(p.box);
   }
+  boxes.push([0, 0, Wpx, 24], [0, 0, 46, Hpx]); // çerçeve yazılarının yeri
   const pinAreas = new Set(pins.filter((p) => p.level !== 'stadium').map((p) => p.key));
   pinG.selectAll('g.pin').data(pins, (p) => p.level + p.key).join((en) => {
     const g = en.append('g').attr('class', 'pin').attr('tabindex', 0).attr('role', 'button');
@@ -319,23 +331,29 @@ function drawOverlay() {
     const g = select(this);
     g.attr('class', 'pin pin-' + p.level + (p.sel ? ' sel' : '')).attr('transform', `translate(${p.s[0].toFixed(1)},${p.s[1].toFixed(1)})`)
       .attr('aria-label', `${p.name}: ${p.ms.length} maç`);
-    const sig = p.level + '|' + (p.lab || p.ms.length) + '|' + p.name + '|' + (p.sub || '');
+    const sig = p.level + '|' + p.ms.map((m) => m.id).join() + (p.lab || '') + (p.side || 0) + '|' + p.name + '|' + (p.sub || '');
     if (g.attr('data-sig') === sig) return;
     g.attr('data-sig', sig).selectAll('*').remove();
-    if (p.level === 'stadium') {
-      const m = p.ms[0], w = p.w;
-      g.append('path').attr('class', 'pill').style('--lgc', THEMES[m.lg].brand).attr('d', `M${-w / 2 + 8},-48h${w - 16}a8,8 0 0 1 8,8v24a8,8 0 0 1 -8,8h${-(w / 2 - 14)}l-6,7l-6,-7h${-(w / 2 - 14)}a8,8 0 0 1 -8,-8v-24a8,8 0 0 1 8,-8z`);
-      if (p.ms.length === 1) {
-        g.append('circle').attr('cx', -w / 2 + 14).attr('cy', -36).attr('r', 4.5).attr('fill', TEAMS[m.home].c[0]).attr('class', 'tdot');
-        g.append('circle').attr('cx', -w / 2 + 14).attr('cy', -22).attr('r', 4.5).attr('fill', TEAMS[m.away].c[0]).attr('class', 'tdot');
-      }
-      g.append('text').attr('class', 'pt1').attr('x', -w / 2 + 25).attr('y', -27).text(p.lab);
-      g.append('text').attr('class', 'pt2').attr('x', -w / 2 + 25).attr('y', -13).text(p.sub);
-      g.append('circle').attr('class', 'pdot').attr('r', 3.5);
-    } else {
-      g.append('circle').attr('class', 'pc').attr('r', 14);
-      g.append('text').attr('class', 'pn').attr('dy', '0.35em').text(p.ms.length);
-      g.append('text').attr('class', 'pl').attr('x', 21).attr('dy', '0.35em').text(p.name);
+    if (p.level === 'stadium') { // direğe asılı tabela
+      const m = p.ms[0], w = p.w, x0 = p.side < 0 ? -w : 0;
+      g.append('line').attr('class', 'pole').attr('y2', -60);
+      g.append('rect').attr('class', 'tag').attr('x', x0).attr('y', -60).attr('width', w).attr('height', 40);
+      if (p.ms.length === 1) [m.home, m.away].forEach((t, i) => g.append('rect').attr('x', x0 + 1).attr('y', -59 + i * 19).attr('width', 8).attr('height', 19).attr('fill', TEAMS[t].c[0]));
+      g.append('text').attr('class', 'pt1').attr('x', x0 + 16).attr('y', -41).text(p.lab);
+      g.append('text').attr('class', 'pt2').attr('x', x0 + 16).attr('y', -27).text(p.sub);
+      g.append('circle').attr('class', 'pbase').attr('r', 3.5);
+    } else { // her maç için bir direk: üstte ev sahibinin, altta deplasmanın flaması
+      g.append('rect').attr('class', 'phit').attr('x', -6).attr('y', -48).attr('width', p.fl * 12 + 18).attr('height', 60);
+      p.ms.slice(0, p.fl).forEach((m, i) => {
+        const x = i * 12, y = -40 + (i % 2) * 5, h = TEAMS[m.home].c, a = TEAMS[m.away].c;
+        g.append('path').attr('class', 'flag').attr('d', `M${x},${y}l23,6.5l-23,6.5z`).attr('fill', h[0]);
+        g.append('path').attr('d', `M${x + 1},${y + 4.4}l14,2.1l-14,2.1z`).attr('fill', h[1]);
+        g.append('path').attr('class', 'flag').attr('d', `M${x},${y + 14}l15,4.5l-15,4.5z`).attr('fill', a[0]);
+        g.append('line').attr('class', 'pole').attr('x1', x).attr('x2', x).attr('y1', 0).attr('y2', y);
+        g.append('circle').attr('class', 'pbase').attr('cx', x).attr('r', 2.2);
+      });
+      const t = g.append('text').attr('class', 'pl').attr('x', p.side < 0 ? -7 : p.fl * 12 - 5).attr('text-anchor', p.side < 0 ? 'end' : 'start').attr('y', 5).text(p.side ? p.name : '');
+      if (p.cnt && p.side) t.append('tspan').text(' ' + p.cnt);
     }
   });
   // takım rotası numaraları
@@ -360,7 +378,7 @@ function drawOverlay() {
   for (const { l } of cand) {
     const s = scr(l.xy);
     if (s[0] < -40 || s[1] < -20 || s[0] > Wpx + 40 || s[1] > Hpx + 20) continue;
-    const fs = l.cls === 'l-country' ? 15 : l.cls === 'l-sub' ? 11.5 : l.cls === 'l-sea' ? 12 : 12.5;
+    const fs = l.cls === 'l-country' ? 20 : l.cls === 'l-sub' ? 12.5 : l.cls === 'l-sea' ? 14 : 13;
     const w = textW(l.t, fs), x = l.dot ? s[0] + 6 : s[0] - w / 2, y = l.dot ? s[1] - fs / 2 : s[1] - fs / 2;
     const b = [x - 2, y - 2, x + w + 2, y + fs + 2];
     if (hit(b)) continue;
@@ -382,6 +400,31 @@ function drawOverlay() {
   for (const c of ['tr', 'es', 'fr', 'de', 'it']) L[c].selectAll('path').classed('has', function () { return visAreas.has(this.dataset.area); }).classed('on', function () { return this.dataset.area === activeArea; });
   L.gb.selectAll('path').classed('has', function () { return visAreas.has(this.dataset.area); }).classed('on', function () { const a = activeArea && AREAS.get(activeArea); return !!a && (this.dataset.area === activeArea || ('GB:r:' + a.parentRegion) === this.dataset.area); });
   drawRoute();
+  drawFrame();
+}
+// Atlas çerçevesi: enlem/boylam ağı ve siyah-beyaz ölçek kenarı
+function drawFrame() {
+  const geo = (x, y) => proj.invert([(x - T.x) / T.k, (y - T.y) / T.k]), [w0, n0] = geo(0, 0), [e0, s0] = geo(Wpx, Hpx);
+  const step = [0.1, 0.25, 0.5, 1, 2, 5, 10].find((q) => q / (e0 - w0) * Wpx >= 95) || 10;
+  const sx = (lon) => proj([lon, 45])[0] * T.k + T.x, sy = (lat) => proj([0, lat])[1] * T.k + T.y;
+  const lons = [], lats = [];
+  for (let v = Math.floor(w0 / step) * step; v <= e0 + step; v += step) lons.push(v);
+  for (let v = Math.floor(s0 / step) * step; v <= n0 + step; v += step) lats.push(v);
+  let g = '', f = `<path class="fb" fill-rule="evenodd" d="M.5 .5H${Wpx - 0.5}V${Hpx - 0.5}H.5zM7 7V${Hpx - 7}H${Wpx - 7}V7z"/>`;
+  const cl = (v, m) => Math.max(0, Math.min(m, v)), lab = (v, p, n) => `${+Math.abs(v).toFixed(2)}°${Math.abs(v) < 1e-6 ? '' : v > 0 ? p : n}`.replace('.', ',');
+  lons.forEach((v) => {
+    const x = sx(v), x2 = sx(v + step);
+    g += `<path class="grat" d="M${x.toFixed(1)} 0V${Hpx}"/>`;
+    if (Math.round(v / step) % 2 === 0) { const a = cl(x, Wpx), b = cl(x2, Wpx); if (b > a) f += `<path class="fk" d="M${a} 0H${b}V7H${a}zM${a} ${Hpx - 7}H${b}V${Hpx}H${a}z"/>`; }
+    if (x > 30 && x < Wpx - 60) f += `<text x="${x + 5}" y="20">${lab(v, 'D', 'B')}</text>`;
+  });
+  lats.forEach((v) => {
+    const y = sy(v), y2 = sy(v + step);
+    g += `<path class="grat" d="M0 ${y.toFixed(1)}H${Wpx}"/>`;
+    if (Math.round(v / step) % 2 === 0) { const a = cl(y2, Hpx), b = cl(y, Hpx); if (b > a) f += `<path class="fk" d="M0 ${a}H7V${b}H0zM${Wpx - 7} ${a}H${Wpx}V${b}H${Wpx - 7}z"/>`; }
+    if (y > 45 && y < Hpx - 60) f += `<text x="12" y="${y - 5}">${lab(v, 'K', 'G')}</text>`;
+  });
+  gratG.html(g); frameG.html(f);
 }
 function drawRoute() {
   const pts = S.route && S.team ? teamMatches() : [];
@@ -403,7 +446,7 @@ svg.on('pointermove', (e) => {
   const f = select(t).datum(); let name, count = 0;
   if (t.classList.contains('sub')) name = f.properties.disp || f.properties.d || f.properties.name;
   else { const a = AREAS.get(t.dataset.area); name = a.name; count = visible().filter((m) => m.st.areaId === a.id || (a.id.startsWith('GB:r:') && AREAS.get(m.st.areaId).parentRegion === f.properties.reg)).length; }
-  tip.textContent = count ? `${name} · ${count} maç` : name;
+  tip.textContent = count ? `${name}, ${count} maç` : name;
   const r = $('#mapwrap').getBoundingClientRect();
   tip.style.transform = `translate(${e.clientX - r.left + 14}px, ${e.clientY - r.top + 12}px)`; tip.hidden = false;
 }).on('pointerleave', () => { tip.hidden = true; });
@@ -426,8 +469,8 @@ function pinClick(p) {
     const pad = p.level === 'area' ? 0 : 1.5;
     return fly(fitT([[b[0][0] - pad, b[0][1] - pad], [b[1][0] + pad, b[1][1] + pad]], 0.8, 400));
   }
-  if (p.level === 'country') { S.country = p.k0; S.area = null; S.match = null; render(); return flyToState(); }
-  if (p.level === 'area') { p = { ...p, key: p.k0 }; if (p.ms.length === 1) return selectMatch(p.ms[0].id); return selectArea(p.key); }
+  if (p.level === 'country' && COUNTRIES[p.k0]) { S.country = p.k0; S.area = null; S.match = null; render(); return flyToState(); }
+  if (p.level !== 'stadium') { p = { ...p, key: p.k0 }; if (p.ms.length === 1) return selectMatch(p.ms[0].id); return selectArea(p.key); }
   selectMatch(p.ms[0].id);
 }
 $('#zin').onclick = () => svg.transition().duration(reduced ? 0 : 300).call(zb.scaleBy, 1.8);
@@ -450,7 +493,12 @@ function setDate(d, keepSel) {
 }
 function selectArea(id) { S.area = id; S.match = null; S.country = ckey(AREAS.get(id).country); render(); flyToState(); }
 function selectMatch(id, jumpDate) {
-  const m = M[id]; S.match = id; S.country = ckey(m.st.country); S.area = m.st.areaId;
+  const m = M[id];
+  if (!passFilters(m)) { // başka ligden/takımdan bir maça atlanıyorsa süzgeci kaldır
+    S.lg = 'ALL'; if (S.team && m.home !== S.team && m.away !== S.team) { S.team = null; ti.value = ''; tclear.hidden = true; }
+    applyTheme();
+  }
+  S.match = id; S.country = ckey(m.st.country); S.area = m.st.areaId;
   if (jumpDate || !inRange(m)) S.date = m.date;
   if (S.route) S.route = false;
   render(); flyToState();
@@ -486,12 +534,11 @@ function setLeague(lg) {
 }
 
 // ---------- tema
-const bgEl = $('#bg');
 function applyTheme() {
   const t = THEMES[S.lg], r = document.documentElement.style;
   document.body.dataset.lg = S.lg;
-  r.setProperty('--f1', t.f1); r.setProperty('--f2', t.f2); r.setProperty('--acc', t.acc); r.setProperty('--on', t.on); r.setProperty('--brand', t.brand);
-  bgEl.innerHTML = backdrop(S.lg, 1600, 1000);
+  for (const [k, v] of [['--f1', t.f1], ['--on', t.on], ['--acc', t.acc], ['--accon', t.accOn], ['--brand', t.brand]]) r.setProperty(k, v);
+  $('#motif').innerHTML = motif(S.lg);
   const meta = document.querySelector('meta[name=theme-color]'); if (meta) meta.content = t.f1;
 }
 
@@ -524,39 +571,36 @@ function toggleBig(v) {
 // ---------- bileşenler
 const panel = $('#panel');
 const dot = (t) => TEAMS[t].logo ? `<img class="kit logo" src="${TEAMS[t].logo}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : `<span class="kit" style="--a:${TEAMS[t].c[0]};--b:${TEAMS[t].c[1]}" aria-hidden="true"></span>`;
-const lgTag = (lg) => `<span class="lgt" style="--b:${THEMES[lg].brand}">${LEAGUES[lg].short}</span>`;
+const lgTag = (lg, full) => `<span class="lgt" title="${LEAGUES[lg].name}">${full ? LEAGUES[lg].name : LEAGUES[lg].short}</span>`;
 function row(m, opt = {}) {
   const sc = score(m), st = status(m), hw = sc && sc[0] > sc[1], aw = sc && sc[1] > sc[0];
-  const left = st === 'live' ? `<span class="live">${liveMin(m)}${typeof liveMin(m) === 'number' ? "'" : ''}</span>` : st === 'ft' ? `<span class="ft">MS</span>` : st === 'pst' ? `<span class="ft">ERT.</span>` : m.time;
-  const date = opt.date ? `<b>${fmt(m.date, { day: 'numeric', month: 'short' })}</b>` : '';
-  return `<button class="mr${m.id === S.match ? ' on' : ''}${st !== 'pre' ? ' done' : ''}" data-m="${m.id}"${opt.jump ? ' data-jump="1"' : ''}>
-    <span class="mr-k">${date}${left}</span>
-    <span class="mr-tm${hw ? ' w' : ''}">${dot(m.home)}<span>${esc(TEAMS[m.home].name)}</span></span><span class="mr-s">${sc ? sc[0] : ''}</span>
-    <span class="mr-tm${aw ? ' w' : ''}">${dot(m.away)}<span>${esc(TEAMS[m.away].name)}</span></span><span class="mr-s">${sc ? sc[1] : ''}</span>
-    <span class="mr-meta">${opt.lg ? lgTag(m.lg) : ''}${esc(m.st.name)}, ${esc(m.st.city)}</span>
+  const mid = sc ? `<span class="s${st === 'live' ? ' live' : ''}">${sc[0]}–${sc[1]}</span>` : `<span class="s t">${st === 'pst' ? 'Ert.' : m.time}</span>`;
+  const lm = liveMin(m);
+  const meta = [st === 'live' ? `<b class="live">${typeof lm === 'number' ? lm + ". dakika" : lm}</b>` : '', opt.date ? fmt(m.date, { day: 'numeric', month: 'long' }) : '', opt.lg ? LEAGUES[m.lg].name : '', esc(m.st.name) + (lc(m.st.name).includes(lc(m.st.city.split(',')[0])) ? '' : ', ' + esc(m.st.city.split(',')[0]))].filter(Boolean).join(', ');
+  return `<button class="mr${m.id === S.match ? ' on' : ''}" data-m="${m.id}"${opt.jump ? ' data-jump="1"' : ''}>
+    <span class="h${hw ? ' w' : ''}"><span>${esc(TEAMS[m.home].name)}</span>${dot(m.home)}</span>${mid}<span class="a${aw ? ' w' : ''}">${dot(m.away)}<span>${esc(TEAMS[m.away].name)}</span></span>
+    <span class="meta">${meta}</span>
   </button>`;
 }
-const formDots = (f) => `<span class="form">${f.map((x) => `<i class="f-${x}" title="${{ G: 'Galibiyet', B: 'Beraberlik', M: 'Mağlubiyet' }[x]}">${x}</i>`).join('')}</span>`;
+const FORM = { G: 'galibiyet', B: 'beraberlik', M: 'mağlubiyet' };
+const formDots = (f) => `<span class="form" role="img" title="Son maçlar: ${f.join(' ')}" aria-label="Son maçlar: ${f.map((x) => FORM[x]).join(', ')}">${f.map((x) => `<i class="f-${x}"></i>`).join('')}</span>`;
 function nextMatchDay() { const fut = M.filter((m) => passFilters(m) && m.date > S.date); return fut[0] && fut[0].date; }
-function roundLabel(lg, r) { return (ROUND_LABELS[lg] && ROUND_LABELS[lg][r]) || (lg === 'CL' ? `${r}. maç günü` : `${r}. hafta`); }
+const ROUND_TR = { 'Preliminary Round': 'Ön eleme turu', '1st Qualifying Round': '1. ön eleme turu', '2nd Qualifying Round': '2. ön eleme turu', '3rd Qualifying Round': '3. ön eleme turu', 'Play-offs': 'Eleme play-off turu' };
+function roundLabel(lg, r) { const l = ROUND_LABELS[lg] && ROUND_LABELS[lg][r]; return ROUND_TR[l] || l || (lg === 'CL' ? `${r}. maç günü` : `${r}. hafta`); }
 
 // ---------- band (lig başlığı)
 function renderBand() {
-  const t = THEMES[S.lg];
-  $('#band-emb').innerHTML = emblem(S.lg, 'emb');
-  $('#band-name').textContent = S.lg === 'ALL' ? 'Avrupa maç haritası' : t.name;
-  let facts = [];
-  if (S.lg === 'ALL') {
-    const wk = M.filter((m) => m.date >= weekStart(S.date) && m.date <= addDays(weekStart(S.date), 6));
-    facts = [[`${wk.length}`, 'maç bu hafta'], [`${new Set(wk.map((m) => m.st.city)).size}`, 'şehir'], ['7', 'lig'], [SEASON, 'sezon']];
+  const lg = S.lg; let h;
+  $('#band-name').textContent = lg === 'ALL' ? 'Bu hafta nerede maç var?' : THEMES[lg].name;
+  if (lg === 'ALL') {
+    const ws = weekStart(S.date), wk = M.filter((m) => m.date >= ws && m.date <= addDays(ws, 6));
+    h = wk.length ? `<b>${new Set(wk.map((m) => m.st.city)).size} şehirde ${wk.length} maç.</b> Altı ülkenin ligi ve Şampiyonlar Ligi, ${SEASON} sezonu.` : `Bu hafta maç yok. ${SEASON} sezonu.`;
   } else {
-    const tb = standings(S.lg).length ? standings(S.lg) : [{ t: Object.keys(TEAMS)[0], p: 0 }], sc = scorers(S.lg)[0], ms = M.filter((m) => m.lg === S.lg && played(m)), g = ms.reduce((a, m) => a + m.hs + m.as, 0);
-    facts = [[roundLabel(S.lg, currentRound(S.lg)), SEASON],
-      [esc(TEAMS[tb[0].t].name), `lider · ${tb[0].p} puan`],
-      sc ? [esc(sc.name), `gol kralı · ${sc.n} gol`] : ['—', 'gol kralı'],
-      [ms.length ? (g / ms.length).toFixed(2).replace('.', ',') : '—', 'maç başına gol']];
+    const tb = standings(lg)[0], sc = scorers(lg)[0], over = !M.some((m) => m.lg === lg && status(m) === 'pre');
+    const lead = lg === 'CL' ? 'Lig aşamasının lideri' : over ? 'Şampiyon' : 'Lider';
+    h = `${SEASON} sezonu.` + (tb ? ` ${lead} <b>${esc(TEAMS[tb.t].name)}</b>, ${tb.p} puan.` : '') + (sc ? ` ${over ? 'Gol kralı' : 'En golcü'} <b>${esc(sc.name)}</b>, ${sc.n} gol.` : '');
   }
-  $('#band-facts').innerHTML = facts.map(([a, b]) => `<div><b>${a}</b><span>${b}</span></div>`).join('');
+  $('#band-facts').innerHTML = h;
 }
 
 // ---------- panel
@@ -568,6 +612,8 @@ function tabsHtml() {
 const NOTE = () => META.source === 'demo' ? 'Örnek veri: API anahtarı eklenene kadar fikstür, skorlar ve oyuncu adları kurgusaldır.' : `Veri: API-Football, ${SEASON} sezonu. Son güncelleme: ${new Date(META.updated).toLocaleString('tr-TR', { dateStyle: 'medium', timeStyle: 'short' })}.${META.eventsMissing ? ` ${META.eventsMissing} maçın gol ayrıntıları henüz yüklenmedi.` : ''}`;
 function renderPanel() {
   if (S.match != null) return renderDetail();
+  document.body.classList.remove('detail');
+  panel.classList.toggle('has-tabs', S.lg !== 'ALL');
   if (viewer) viewer.stop();
   stage.hidden = true; document.body.append(stage);
   let h = tabsHtml();
@@ -586,12 +632,12 @@ function matchesHtml() {
   if (S.team) {
     const t = TEAMS[S.team], lg = leagueOf(S.team), p = posOf(S.team, lg);
     h += `<div class="team-head" style="--a:${t.c[0]};--b:${t.c[1]}">${t.logo ? dot(S.team) : '<span class="crest" aria-hidden="true"></span>'}<div><h2>${esc(t.name)}</h2>
-      <p>${lg ? LEAGUES[lg].name : ''}${p ? `, ${p.pos}. sıra · ${p.p} puan` : ''}</p>${p ? formDots(p.form) : ''}</div>
+      <p>${lg ? LEAGUES[lg].name : ''}${p ? `, ${p.pos}. sırada, ${p.p} puan ${formDots(p.form)}` : ''}</p></div>
       <button class="btn-s" id="route-btn" aria-pressed="${S.route}">${S.route ? 'Rotayı gizle' : 'Rotayı göster'}</button></div>`;
   }
   const title = S.mode === 'day' ? fmtDay(S.date) : fmtWeek(weekStart(S.date));
-  h += `<div class="p-head"><h2>${esc(title)}</h2><p>${vis.length ? `${vis.length} maç` : 'Maç yok'}</p></div>`;
-  if (area) h += `<div class="chips"><button class="chip-x" data-act="clear-area">${esc(area.name)} <span aria-hidden="true">✕</span><span class="sr">filtresini kaldır</span></button></div>`;
+  h += `<div class="p-head"><h2>${esc(title)}</h2><p>${area ? `Yalnız ${esc(area.name)}: ` : ''}${vis.length ? `${vis.length} maç` : 'maç yok'}</p></div>`;
+  if (area) h += `<div class="chips"><button class="chip-x" data-act="clear-area">Bütün şehirleri göster</button></div>`;
   if (!vis.length) {
     const nd = nextMatchDay();
     h += `<div class="empty"><p>${area ? `${esc(area.name)} için bu ${S.mode === 'day' ? 'gün' : 'hafta'} maç yok.` : `Bu ${S.mode === 'day' ? 'gün' : 'hafta'} seçili filtrelerde maç yok.`}</p>${nd ? `<button class="btn" data-go="${nd}">Sonraki maç günü: ${esc(fmtDay(nd))}</button>` : ''}</div>`;
@@ -603,7 +649,7 @@ function matchesHtml() {
     const order = Object.keys(byL).sort((a, b) => (THEMES[b].country === S.country) - (THEMES[a].country === S.country) || Object.keys(LEAGUES).indexOf(a) - Object.keys(LEAGUES).indexOf(b));
     for (const lg of order) {
       const ms = byL[lg];
-      h += `<h3 class="lgh" style="--b:${THEMES[lg].brand};--e2:#fff">${emblem(lg, 'emb-s')}<span>${LEAGUES[lg].name}</span><em>${roundLabel(lg, ms[0].round)}</em>${S.lg === 'ALL' ? `<button class="more" data-lgo="${lg}">Lige git</button>` : ''}</h3>`;
+      h += `<h3 class="lgh" style="--b:${THEMES[lg].f1};--t:${THEMES[lg].on}"><span>${LEAGUES[lg].name}</span><em>${roundLabel(lg, ms[0].round)}</em>${S.lg === 'ALL' ? `<button class="more" data-lgo="${lg}">Lige git</button>` : ''}</h3>`;
       if (S.mode === 'week') {
         const byD = {}; for (const m of ms) (byD[m.date] = byD[m.date] || []).push(m);
         for (const [d, xs] of Object.entries(byD)) h += `<h4 class="dgrp">${esc(fmtDay(d))}</h4>` + xs.map((m) => row(m)).join('');
@@ -616,19 +662,17 @@ function matchesHtml() {
   return h;
 }
 function leadersHtml() {
-  return `<h3 class="sec">Liderler</h3><div class="leaders">${Object.keys(LEAGUES).map((lg) => {
+  return `<h3 class="sec">Ligler ne durumda?</h3><table class="tbl ldt"><thead><tr><th>Lig</th><th>Zirve</th><th>En golcü</th></tr></thead><tbody>${Object.keys(LEAGUES).map((lg) => {
     const r = standings(lg)[0], s = scorers(lg)[0];
     if (!r) return '';
-    return `<button class="ld" data-lgo="${lg}" style="--b:${THEMES[lg].brand};--e2:#fff">${emblem(lg, 'emb-s')}<span class="ld-n">${LEAGUES[lg].name}</span>
-      <span class="ld-t">${dot(r.t)}${esc(TEAMS[r.t].name)}<b>${r.p}</b></span><span class="ld-s">${s ? `${esc(s.name)} · ${s.n} gol` : ''}</span></button>`;
-  }).join('')}</div>`;
+    return `<tr data-lgo="${lg}" tabindex="0"><td>${LEAGUES[lg].name}</td><td>${esc(TEAMS[r.t].name)}<small>${r.p} puan</small></td><td>${s ? `${esc(s.name)}<small>${s.n} gol</small>` : ''}</td></tr>`;
+  }).join('')}</tbody></table>`;
 }
 function miniTable(lg) {
   const tb = standings(lg).slice(0, 5);
   return `<h3 class="sec">Zirve<button class="more" data-tab="table">Tüm tablo</button></h3>` + tableRows(lg, tb, true);
 }
 function tableRows(lg, rows, mini) {
-  const z = (pos) => (rows.find((r) => r.pos === pos) || {}).z || '';
   return `<table class="tbl${mini ? ' mini' : ''}"><thead><tr><th class="c-p">#</th><th class="c-t">Takım</th><th>O</th>${mini ? '' : '<th>G</th><th>B</th><th>M</th>'}<th>AV</th><th>P</th>${mini ? '' : '<th class="c-f">Form</th>'}</tr></thead><tbody>${rows.map((r) => {
     const av = r.a - r.y;
     return `<tr class="z-${r.z || ''}${r.t === S.team ? ' me' : ''}" data-team="${r.t}" tabindex="0"><td class="c-p">${r.pos}</td><td class="c-t">${dot(r.t)}<span>${esc(TEAMS[r.t].name)}</span></td><td>${r.o}</td>${mini ? '' : `<td>${r.g}</td><td>${r.b}</td><td>${r.m}</td>`}<td>${av > 0 ? '+' : ''}${av}</td><td class="c-pt">${r.p}</td>${mini ? '' : `<td class="c-f">${formDots(r.form)}</td>`}</tr>`;
@@ -637,20 +681,18 @@ function tableRows(lg, rows, mini) {
 function tableHtml(lg) {
   const zl = ZONE_TEXT(lg);
   return `<div class="p-head"><h2>${lg === 'CL' ? 'Lig aşaması' : 'Puan durumu'}</h2><p>${roundLabel(lg, Math.max(0, ...M.filter((m) => m.lg === lg && played(m)).map((m) => m.round)))} sonrası</p></div>`
-    + tableRows(lg, standings(lg)) + `<ul class="legend">${zl.map(([k, l]) => `<li class="z-${k}"><i></i>${l}</li>`).join('')}</ul><p class="hint">Takıma dokun: maçlarını haritada gör.</p>`;
+    + tableRows(lg, standings(lg)) + `<ul class="legend">${zl.map(([k, l]) => `<li class="z-${k}"><i></i>${l}</li>`).join('')}</ul><p class="hint">Bir takıma basınca maçları haritada açılır.</p>`;
 }
 function scorersHtml(lg) {
-  const sc = scorers(lg), top = sc.slice(0, 15), max = top[0] ? top[0].n : 1;
+  const top = scorers(lg).slice(0, 15);
   const ms = M.filter((m) => m.lg === lg && played(m)), g = ms.reduce((a, m) => a + m.hs + m.as, 0);
   const hw = ms.filter((m) => m.hs > m.as).length, dr = ms.filter((m) => m.hs === m.as).length;
   const tg = {}; for (const m of ms) { tg[m.home] = (tg[m.home] || 0) + m.hs; tg[m.away] = (tg[m.away] || 0) + m.as; }
   const bestA = Object.entries(tg).sort((a, b) => b[1] - a[1])[0];
-  const pct = (x) => ms.length ? Math.round(100 * x / ms.length) + '%' : '—';
-  return `<div class="p-head"><h2>Gol krallığı</h2><p>${ms.length} maç oynandı</p></div>
-    <div class="stats"><div><b>${g}</b><span>toplam gol</span></div><div><b>${ms.length ? (g / ms.length).toFixed(2).replace('.', ',') : '—'}</b><span>maç başına</span></div><div><b>${pct(hw)}</b><span>ev sahibi galibiyeti</span></div><div><b>${pct(dr)}</b><span>beraberlik</span></div></div>
-    ${bestA ? `<p class="hint">En golcü takım: <b>${esc(TEAMS[bestA[0]].name)}</b>, ${bestA[1]} gol</p>` : ''}
-    <ol class="scor">${top.map((p, i) => `<li><span class="sc-r">${i && top[i - 1].n === p.n ? '' : i + 1}</span><span class="sc-n"><b>${esc(p.name)}</b><button class="sc-t" data-team="${p.team}">${dot(p.team)}${esc(TEAMS[p.team].name)}</button></span>
-      <span class="sc-bar"><i style="width:${(100 * p.n / max).toFixed(0)}%"></i></span><span class="sc-g">${p.n}${p.pen ? `<small>${p.pen} pen.</small>` : ''}</span></li>`).join('')}</ol>`;
+  const pct = (x) => ms.length ? '%' + Math.round(100 * x / ms.length) : '%0';
+  return `<div class="p-head"><h2>Gol krallığı</h2><p>${ms.length} maçta ${g.toLocaleString('tr-TR')} gol atıldı, maç başına ${ms.length ? (g / ms.length).toFixed(2).replace('.', ',') : '0'}. Maçların ${pct(hw)} kadarını ev sahibi aldı, ${pct(dr)} kadarı berabere bitti.${bestA ? ` En golcü takım ${esc(TEAMS[bestA[0]].name)}, ${bestA[1]} gol.` : ''}</p></div>
+    <ol class="scor">${top.map((p, i) => `<li><span class="sc-r">${i && top[i - 1].n === p.n ? '' : i + 1}</span><span class="sc-n"><b>${esc(p.name)}</b>${p.team == null ? '' : `<button class="sc-t" data-team="${p.team}">${dot(p.team)}${esc(TEAMS[p.team].name)}</button>`}</span>
+      <span class="sc-g">${p.pen ? `<small>${p.pen} penaltı</small>` : ''}${p.n}</span></li>`).join('')}</ol>`;
 }
 function fixturesHtml(lg) {
   const list = [...new Set(M.filter((m) => m.lg === lg).map((m) => m.round))].sort((a, b) => a - b);
@@ -676,23 +718,24 @@ function teamFixtures() {
   }).join('')}</ol>`;
 }
 function renderDetail() {
+  document.body.classList.add('detail'); panel.classList.remove('has-tabs');
   const m = M[S.match], st = m.st, list = visible(), idx = list.findIndex((x) => x.id === m.id);
   const prev = idx > 0 ? list[idx - 1] : null, next = idx >= 0 && idx < list.length - 1 ? list[idx + 1] : null;
   const loc = [st.district, st.city].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(', ');
   const sc = score(m), s = status(m);
   const side = (t) => {
     const lg = m.lg === 'CL' ? 'CL' : m.lg, p = posOf(t, lg);
-    return `<div class="side">${dot(t)}<b>${esc(TEAMS[t].name)}</b>${p ? `<span>${p.pos}. sıra · ${p.p} p</span>${formDots(p.form)}` : ''}</div>`;
+    return `<div class="side">${dot(t)}<b>${esc(TEAMS[t].name)}</b>${p ? `<span>${p.pos}. sıra, ${p.p} puan</span>${formDots(p.form)}` : ''}</div>`;
   };
   const goals = sc && m.goals ? m.goals : [];
   const gl = (t) => goals.filter((g) => g.team === t).map((g) => `<li>${g.own ? 'Kendi kalesine' : esc(g.pl)}${g.pen ? ' (pen.)' : ''} <b>${g.min}${g.extra ? '+' + g.extra : ''}'</b></li>`).join('');
   let h = `<div class="d-top"><button class="back" data-act="back">‹ ${S.area && list.filter((x) => x.st.areaId === st.areaId).length > 1 ? esc(AREAS.get(st.areaId).name) + ' maçları' : 'Geri'}</button>
     <span class="d-nav"><button class="icon" data-m="${prev ? prev.id : ''}" ${prev ? '' : 'disabled'} aria-label="Önceki maç">‹</button><button class="icon" data-m="${next ? next.id : ''}" ${next ? '' : 'disabled'} aria-label="Sonraki maç">›</button></span></div>
   <div id="stage-slot"></div>
-  <div class="score-card" style="--b:${THEMES[m.lg].brand}">
-    <div class="sc-top">${lgTag(m.lg)}<span>${roundLabel(m.lg, m.round)} · ${esc(fmtDay(m.date))}</span></div>
+  <div class="score-card">
+    <div class="sc-top">${LEAGUES[m.lg].name}, ${esc(roundLabel(m.lg, m.round))}<br>${esc(fmtDay(m.date))}, ${m.time}</div>
     <div class="sc-main">${side(m.home)}<div class="sc-mid">${sc ? `<b>${sc[0]}<i>–</i>${sc[1]}</b><span class="${s}">${s === 'live' ? 'Canlı ' + liveMin(m) + (typeof liveMin(m) === 'number' ? "'" : '') : 'Maç sonu'}</span>` : `<b class="tm">${m.time}</b><span>başlama</span>`}</div>${side(m.away)}</div>
-    ${goals.length ? `<div class="goals"><ul>${gl(m.home)}</ul><ul>${gl(m.away)}</ul></div>` : sc && (sc[0] + sc[1]) > 0 && !m.goals ? `<p class="nogoals">Gol ayrıntıları bir sonraki veri güncellemesinde gelecek.</p>` : ''}
+    ${goals.length ? `<div class="goals"><ul>${gl(m.home)}</ul><ul>${gl(m.away)}</ul></div>` : sc && (sc[0] + sc[1]) > 0 && !m.goals ? `<p class="nogoals">Golleri kimlerin attığı henüz yüklenmedi.</p>` : ''}
   </div>
   <dl class="facts"><div><dt>Stadyum</dt><dd>${esc(st.name)}</dd></div><div><dt>Konum</dt><dd>${esc(loc)}</dd></div><div><dt>Kapasite</dt><dd>${st.cap ? st.cap.toLocaleString('tr-TR') : 'bilinmiyor'}</dd></div><div><dt>Ülke</dt><dd>${COUNTRIES[st.country] ? COUNTRIES[st.country].name : esc(st.country)}</dd></div></dl>`;
   const h2h = M.filter((x) => x.id !== m.id && x.lg === m.lg && ((x.home === m.home && x.away === m.away) || (x.home === m.away && x.away === m.home)) && played(x));
@@ -713,9 +756,10 @@ function renderDetail() {
     v.start(); syncStageUi();
   }
   $('#stage-title').textContent = st.name;
+  $('#side').scrollTop = 0;
 }
 panel.addEventListener('click', (e) => {
-  const b = e.target.closest('button, tr[data-team]'); if (!b) return;
+  const b = e.target.closest('button, tr[data-team], tr[data-lgo]'); if (!b) return;
   if (b.dataset.team) return pickTeam(b.dataset.team);
   if (b.dataset.m !== undefined && b.dataset.m !== '') return selectMatch(+b.dataset.m, !!b.dataset.jump);
   if (b.dataset.go) return setDate(b.dataset.go);
@@ -727,7 +771,7 @@ panel.addEventListener('click', (e) => {
   if (b.dataset.act === 'clear-area') { S.area = null; render(); return flyToState(); }
   if (b.id === 'route-btn') { S.route = !S.route; S.match = null; render(); return flyToState(); }
 });
-panel.addEventListener('keydown', (e) => { const tr = e.target.closest('tr[data-team]'); if (tr && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pickTeam(tr.dataset.team); } });
+panel.addEventListener('keydown', (e) => { const tr = e.target.closest('tr[tabindex]'); if (tr && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); tr.click(); } });
 panel.addEventListener('pointerover', (e) => { const c = e.target.closest('.mr'); const v = c ? +c.dataset.m : null; if (v !== S.hl) { S.hl = v; schedule(); } });
 panel.addEventListener('pointerleave', () => { S.hl = null; schedule(); });
 pinG.on('pointerover', (e) => { const g = e.target.closest('g.pin'); if (!g) return; const ids = new Set(select(g).datum().ms.map((m) => String(m.id))); panel.querySelectorAll('.mr').forEach((c) => c.classList.toggle('hl', ids.has(c.dataset.m))); })
@@ -738,7 +782,7 @@ let railDone = false;
 function renderRail() {
   if (railDone) { $('#rail').querySelectorAll('[data-lg]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.lg === S.lg))); const on = $('#rail [aria-pressed=true]'); on && on.scrollIntoView({ block: 'nearest', inline: 'nearest' }); return; }
   railDone = true;
-  $('#rail').innerHTML = Object.keys(THEMES).map((k) => `<button data-lg="${k}" aria-label="${THEMES[k].name}" aria-pressed="${S.lg === k}" style="--b:${THEMES[k].f1};--e2:${k === 'ALL' ? THEMES.ALL.f1 : '#fff'}">${emblem(k, 'emb-r')}<span>${THEMES[k].short}</span></button>`).join('');
+  $('#rail').innerHTML = Object.keys(THEMES).map((k) => `<button data-lg="${k}" aria-label="${THEMES[k].name}" aria-pressed="${S.lg === k}" style="--b:${THEMES[k].f1};--t:${THEMES[k].on}">${THEMES[k].short}</button>`).join('');
 }
 $('#rail').addEventListener('click', (e) => { const b = e.target.closest('[data-lg]'); if (b) setLeague(b.dataset.lg); });
 function renderStrip() {
@@ -747,7 +791,7 @@ function renderStrip() {
   let h = '';
   for (let i = 0; i < 7; i++) {
     const d = addDays(ws, i), n = M.filter((m) => m.date === d && passFilters(m)).length;
-    h += `<button class="day${S.mode === 'day' && d === S.date ? ' on' : ''}${n ? '' : ' none'}${d === TODAY ? ' today' : ''}" data-d="${d}" aria-pressed="${S.mode === 'day' && d === S.date}" aria-label="${esc(fmtDay(d))}, ${n} maç"><span class="dn">${d === TODAY ? 'Bugün' : fmt(d, { weekday: 'short' })}</span><span class="dd">${D(d).getUTCDate()}</span><span class="dc">${n || ''}</span></button>`;
+    h += `<button class="day${S.mode === 'day' && d === S.date ? ' on' : ''}${n ? '' : ' none'}${d === TODAY ? ' today' : ''}" data-d="${d}" aria-pressed="${S.mode === 'day' && d === S.date}" aria-label="${esc(fmtDay(d))}, ${n} maç"><span class="dn">${d === TODAY ? 'Bugün' : fmt(d, { weekday: 'short' })}</span><span class="dd">${D(d).getUTCDate()}</span><span class="dc">${n ? n + ' maç' : '–'}</span></button>`;
   }
   $('#days').innerHTML = h;
   $('#days').classList.toggle('wk', S.mode === 'week');
@@ -763,12 +807,12 @@ $('#date').min = M[0].date; $('#date').max = M[M.length - 1].date;
 
 function renderTabs() {
   const vis = visible(), c = {}; for (const m of vis) c[ckey(m.st.country)] = (c[ckey(m.st.country)] || 0) + 1;
-  $('#ctabs').innerHTML = Object.entries(COUNTRIES).map(([k, v]) => `<button data-c="${k}" aria-pressed="${S.country === k}"${c[k] ? '' : ' class="zero"'}>${v.name}<span>${c[k] || 0}</span></button>`).join('');
-  const cr = [`<button data-cr="EU">Avrupa</button>`];
-  if (S.country !== 'EU') cr.push(`<button data-cr="${S.country}">${COUNTRIES[S.country].name}</button>`);
+  $('#ctabs').innerHTML = `<button data-c="EU" aria-pressed="${S.country === 'EU'}">Avrupa<span>${vis.length}</span></button>` + Object.entries(COUNTRIES).map(([k, v]) => `<button data-c="${k}" aria-pressed="${S.country === k}"${c[k] ? '' : ' class="zero"'}>${v.name}<span>${c[k] || 0}</span></button>`).join('');
+  const cr = [];
+  if ((S.area || S.match != null) && S.country !== 'EU') cr.push(`<button data-cr="${S.country}">${COUNTRIES[S.country].name}</button>`);
   const area = S.area && AREAS.get(S.area); if (area) cr.push(`<button data-cr="area">${esc(area.name)}</button>`);
   if (S.match != null) cr.push(`<span>${esc(M[S.match].st.name)}</span>`);
-  $('#crumbs').innerHTML = cr.join('<i aria-hidden="true">›</i>');
+  $('#crumbs').innerHTML = cr.length > 1 ? cr.join('<i aria-hidden="true">›</i>') : '';
 }
 $('#ctabs').addEventListener('click', (e) => { const b = e.target.closest('[data-c]'); if (!b) return; S.country = b.dataset.c; S.area = null; S.match = null; S.route = false; render(); flyToState(); });
 $('#crumbs').addEventListener('click', (e) => {

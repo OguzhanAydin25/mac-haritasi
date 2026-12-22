@@ -253,8 +253,8 @@ export function buildStadium(id, m, opts = {}) {
     if (h > 0.9) return base; // boş koltuk
     const awayEnd = (s.seg === 3 || s.seg === 7) && s.u > 0.25 && s.u < 0.75;
     const k = hash2(i, j, seed + 5);
-    if (awayEnd) return k < 0.65 ? away[k < 0.5 ? 0 : 1 % away.length] : PEOPLE[Math.floor(k * 80) % PEOPLE.length];
-    return k < 0.5 ? home[k < 0.36 ? 0 : 1 % home.length] : PEOPLE[Math.floor(k * 97) % PEOPLE.length];
+    if (awayEnd) return k < 0.72 ? away[k < 0.5 ? 0 : 1 % away.length] : PEOPLE[Math.floor(k * 80) % PEOPLE.length];
+    return k < 0.68 ? home[k < 0.4 ? 0 : 1 % home.length] : PEOPLE[Math.floor(k * 97) % PEOPLE.length];
   }
   const tmp = new THREE.Color();
   const V = (s, d, h) => { const p = P(s.seg, s.u, d * s.md); return [p[0], h * s.mh, p[1]]; };
@@ -279,7 +279,15 @@ export function buildStadium(id, m, opts = {}) {
             c2 = crowdColor(s0, i, j, base).clone().multiplyScalar(kind === 'riser' ? 0.55 * v : v);
           }
         } else c = c2 = C[kind];
-        quad(V(s0, p0[0], p0[1]), V(s1, p0[0], p0[1]), V(s1, p1[0], p1[1]), V(s0, p1[0], p1[1]), c, c2);
+        const A = V(s0, p0[0], p0[1]), B = V(s1, p0[0], p0[1]), Cc = V(s1, p1[0], p1[1]), Dd = V(s0, p1[0], p1[1]);
+        const people = (kind === 'tread' || kind === 'riser') && i % 4 !== 0;
+        if (!people) { quad(A, B, Cc, Dd, c, c2); continue; }
+        const n = 4, mix = (p, q, t) => [lerp(p[0], q[0], t), lerp(p[1], q[1], t), lerp(p[2], q[2], t)];
+        const base = seatColor(s0, j, p1[3], p1[4]), dim = kind === 'riser' ? 0.6 : 1;
+        for (let q = 0; q < n; q++) {
+          const cc = crowdColor(s0, i * n + q, p1[3] * 100 + p1[4], base).clone().multiplyScalar(dim * (0.85 + 0.25 * hash2(i * n + q, j, seed + 3)));
+          quad(mix(A, B, q / n), mix(A, B, (q + 1) / n), mix(Dd, Cc, (q + 1) / n), mix(Dd, Cc, q / n), c, cc);
+        }
       }
     }
     if (!run.closed) { // uç kapakları
@@ -417,6 +425,34 @@ export function buildStadium(id, m, opts = {}) {
       o.position.set((p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2 + 1.2, (p0[2] + p1[2]) / 2);
       o.rotation.set(0, -Math.atan2(p1[2] - p0[2], p1[0] - p0[0]), 0);
       o.scale.set(Math.hypot(p1[0] - p0[0], p1[2] - p0[2]), 1, 1); o.updateMatrix(); inst.setMatrixAt(i, o.matrix);
+    });
+    inst.castShadow = true; G.add(inst);
+  }
+  if (m.trussFrame) {
+    // köşe ayakları (~10x10 m) + aralarında üçgen kesitli kafes makaslar
+    const px = a + dTop * 0.84, pz = b + dTop * 0.84, base = Hmax + 1, bars = [];
+    const pm = new THREE.MeshStandardMaterial({ color: '#dfe2e4', roughness: 0.8 });
+    for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      const p = new THREE.Mesh(new THREE.BoxGeometry(10.5, base + 2, 10.5), pm);
+      p.position.set(sx * px, (base + 2) / 2, sz * pz); p.castShadow = p.receiveShadow = true; G.add(p);
+    }
+    const span = (A, B, nx, nz) => {
+      const n = Math.round(Math.hypot(B[0] - A[0], B[1] - A[1]) / 8);
+      const at = (t, off, y) => [lerp(A[0], B[0], t) + nx * off, y, lerp(A[1], B[1], t) + nz * off];
+      for (let i = 0; i < n; i++) {
+        const t0 = i / n, t1 = (i + 1) / n, tm = (t0 + t1) / 2;
+        const l0 = at(t0, -2.6, base + 1), l1 = at(t1, -2.6, base + 1), r0 = at(t0, 2.6, base + 1), r1 = at(t1, 2.6, base + 1), top = at(tm, 0, base + 8.5);
+        bars.push([l0, l1, 0.45], [r0, r1, 0.45], [l0, r0, 0.25], [l0, top, 0.25], [l1, top, 0.25], [r0, top, 0.25], [r1, top, 0.25]);
+        if (i < n - 1) bars.push([top, at(tm + 1 / n, 0, base + 8.5), 0.55]);
+        if (i % 2) bars.push([l0, [l0[0], Hmax - 4, l0[2]], 0.22], [r0, [r0[0], Hmax - 4, r0[2]], 0.22]);
+      }
+    };
+    span([-px, pz], [px, pz], 0, 1); span([-px, -pz], [px, -pz], 0, 1); span([px, -pz], [px, pz], 1, 0); span([-px, -pz], [-px, pz], 1, 0);
+    const inst = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 1, 6), new THREE.MeshStandardMaterial({ color: '#f4f5f5', roughness: 0.45, metalness: 0.2 }), bars.length);
+    const o = new THREE.Object3D(), up = new THREE.Vector3(0, 1, 0);
+    bars.forEach(([p, q, r], i) => {
+      const P0 = new THREE.Vector3(...p), d = new THREE.Vector3(...q).sub(P0), len = d.length();
+      o.position.copy(P0).addScaledVector(d, 0.5); o.quaternion.setFromUnitVectors(up, d.normalize()); o.scale.set(r, len, r); o.updateMatrix(); inst.setMatrixAt(i, o.matrix);
     });
     inst.castShadow = true; G.add(inst);
   }
@@ -653,7 +689,7 @@ export function createViewer(host) {
   sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0008; sun.shadow.normalBias = 0.6;
   scene.add(sun);
   const spots = [];
-  for (let k = 0; k < 4; k++) { const s = new THREE.SpotLight('#fff3dc', 0, 0, 0.85, 0.7, 0); s.target.position.set(0, 0, 0); scene.add(s, s.target); spots.push(s); }
+  for (let k = 0; k < 4; k++) { const s = new THREE.SpotLight('#fff3dc', 0, 150, 1.05, 0.8, 0); s.target.position.set(0, 0, 0); scene.add(s, s.target); spots.push(s); }
   let cur = null, isNight = false, active = false, onChange = null, crowdOn = true;
   controls.addEventListener('start', () => { controls.autoRotate = false; onChange && onChange({ auto: false }); });
 
@@ -661,13 +697,13 @@ export function createViewer(host) {
     scene.background = isNight ? SKY.night : SKY.day;
     scene.fog = new THREE.Fog(isNight ? '#141d33' : '#e6edf0', 800, 2300);
     renderer.toneMappingExposure = isNight ? 1.25 : 1.05;
-    hemi.intensity = isNight ? 0.32 : 1.6; hemi.color.set(isNight ? '#6c7fa8' : '#eef4fb');
+    hemi.intensity = isNight ? 0.6 : 1.6; hemi.color.set(isNight ? '#6c7fa8' : '#eef4fb');
     sun.intensity = isNight ? 0.18 : 2.4; sun.color.set(isNight ? '#9fb3d9' : '#fff6e8');
     if (cur) {
       for (const n of cur.night) n.mat.emissiveIntensity = isNight ? n.night : n.day;
       const H = cur.height, R = cur.radius;
       const corners = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
-      spots.forEach((s, i) => { s.intensity = isNight ? 2.6 : 0; s.position.set(corners[i][0] * R * 0.75, H + 18, corners[i][1] * R * 0.75); });
+      spots.forEach((s, i) => { s.intensity = isNight ? 2.3 : 0; s.distance = R * 1.35; s.position.set(corners[i][0] * R * 0.38, H - 3, corners[i][1] * R * 0.26); });
     }
   }
   function show(id, model, opts = {}) {

@@ -45,3 +45,15 @@ export const COUNTRY_CODES = {
   Greece: 'GR', Denmark: 'DK', Norway: 'NO', Sweden: 'SE', Poland: 'PL', Cyprus: 'CY', Azerbaijan: 'AZ', Kazakhstan: 'KZ', Hungary: 'HU', Romania: 'RO',
   Bulgaria: 'BG', Israel: 'IL', Slovenia: 'SI', Ireland: 'IE', Wales: 'GB', 'Northern-Ireland': 'GB', Moldova: 'MD', Belarus: 'BY',
 };
+
+// Aynı stat API'de birden çok kimlikle/eski sponsor adıyla geçebiliyor (ör. Saracoğlu: Ülker → Chobani).
+// Ev sahibinin bilinen stadıyla ortak ayırt edici bir ad parçası varsa ikisini tek stat sayarız.
+const GENERIC = new Set(['stadium', 'stadio', 'estadio', 'stade', 'stadion', 'stadyumu', 'stadi', 'park', 'arena', 'fenerbahce', 'kompleksi', 'city', 'sehir', 'yeni', 'holding']);
+const VENUE_ALIASES = { saracoglu: 'ulker', chobani: 'ulker', kalyon: 'gaziantep', kirbiyik: 'alanya', gain: 'alanya' };
+const words = (s) => norm(s).split(' ').filter((w) => w.length >= 4 && !GENERIC.has(w));
+export function matchVenue(name, teamKey) {
+  const home = teamKey && KNOWN_TEAMS[teamKey] && KNOWN_TEAMS[teamKey].home;
+  if (!home) return null;
+  const ws = words(name), own = new Set(words(KNOWN_STADIUMS[home].name));
+  return ws.some((w) => own.has(w) || VENUE_ALIASES[w] === home) ? home : null;
+}

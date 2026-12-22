@@ -63,14 +63,15 @@ export const STADIUMS = {
     },
   },
   ulker: {
-    name: 'Ülker Stadyumu', country: 'TR', city: 'İstanbul', lon: 29.0368, lat: 40.9877, cap: 47000,
+    name: 'Ülker Stadyumu', names: { 2025: 'Chobani Stadyumu' }, country: 'TR', city: 'İstanbul', lon: 29.0368, lat: 40.9877, cap: 47000,
     model: {
-      a: 56, b: 37, R: 3, round: false,
+      // Dört köşe ayağı üzerine oturan çelik makaslar ve onlara asılı membran çatı
+      a: 55, b: 36, R: 3, round: false,
       tiers: [{ rows: 20, rise: 0.5 }, { rows: 20, box: 5, overhang: 5, rise: 0.62 }],
-      mul: [[1.15, 1.05], [1, 1], [1.15, 1.05], [1, 1]],
+      mul: [[1.08, 1.02], [1, 1], [1.08, 1.02], [1, 1]],
       seats: { type: 'stripes', colors: ['#FFE500', '#13235B'], band: 9 },
-      facade: { tex: 'glassgrid', colors: ['#13235B', '#2B3F86', '#FFE500'] },
-      roof: { type: 'metal', inner: -1, color: '#5E6670' },
+      facade: { tex: 'glassgrid', colors: ['#13235B', '#2B3F86', '#FFE500'], glow: '#39487f' },
+      roof: { type: 'membrane', open: 0.16 }, trussFrame: true,
       lights: 'roof', setting: { kind: 'urban' },
     },
   },
